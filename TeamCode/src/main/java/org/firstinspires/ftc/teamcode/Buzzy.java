@@ -26,12 +26,12 @@ public class Buzzy extends OpMode {
     private DcMotor rightBackDrive = null;
     private DcMotorEx launcher = null;
     private DcMotor intake = null;
-    private DcMotor intakeMotor = null;
+    private DcMotor transferMotor = null; // configured as "intakeMotor" on the robot
     private CRServo leftIntakeServo = null;
     private CRServo rightIntakeServo = null;
     private CRServo windmillServo = null;
     private VoltageSensor batteryVoltageSensor = null;
-    private boolean lastRightBumper = false;
+    private boolean lastShootPressed = false;
 
     // IMU member variable for Field-Oriented Control
     private IMU imu = null;
@@ -41,9 +41,21 @@ public class Buzzy extends OpMode {
     // Velocity Conversion Formulas (for 28 ticks/rev motor):
     // Target Velocity (ticks/sec) = (RPM * TicksPerRev) / 60  ==>  RPM * (28 / 60) == RPM * 0.4667
     // RPM = (Target Velocity * 60) / TicksPerRev              ==>  Velocity * (60 / 28) == Velocity * 2.1429
-    public final int LAUNCHER_TARGET_VELOCITY = 1340; // 2678 RPM
-    public final int LAUNCHER_MIN_VELOCITY = 1305; // 2571 RPM
-    public static final double VELOCITY_TOLERANCE_PCT = 0.03;
+    public final int LAUNCHER_TARGET_VELOCITY = 1325; // 2678 RPM
+    // Hysteresis band for "ready to launch":
+    //  - becomes ready once velocity reaches LAUNCHER_MIN_VELOCITY
+    //  - stays ready until velocity drops below LAUNCHER_DROPOUT_VELOCITY
+    // The gap between them stops the transfer from chattering on/off when the
+    // flywheel hovers near a single threshold.
+    public final int LAUNCHER_MIN_VELOCITY = 1305; // 2796 RPM
+    public final int LAUNCHER_DROPOUT_VELOCITY = 1290; // 2679 RPM
+    private boolean launcherReady = false;
+
+    // How far the right trigger must be pulled to count as "shoot"
+    // (0.0 = released, 1.0 = fully pulled)
+    public static final double SHOOT_TRIGGER_THRESHOLD = 0.5;
+    // Transfer motor power used to feed pieces into the launcher once it is at speed
+    public static final double TRANSFER_POWER = 1.0;
 
     double leftFrontPower;
     double rightFrontPower;
@@ -60,7 +72,7 @@ public class Buzzy extends OpMode {
         leftBackDrive = hardwareMap.get(DcMotor.class, "bl");
         rightBackDrive = hardwareMap.get(DcMotor.class, "br");
         intake = hardwareMap.get(DcMotor.class, "intake");
-        intakeMotor = hardwareMap.get(DcMotor.class, "intakeMotor");
+        transferMotor = hardwareMap.get(DcMotor.class, "intakeMotor");
         launcher = hardwareMap.get(DcMotorEx.class, "launcher");
         windmillServo = hardwareMap.get(CRServo.class, "windmillServo");
         leftIntakeServo = hardwareMap.get(CRServo.class, "leftIntakeServo");
@@ -89,17 +101,15 @@ public class Buzzy extends OpMode {
         leftBackDrive.setZeroPowerBehavior(BRAKE);
         rightBackDrive.setZeroPowerBehavior(BRAKE);
         intake.setZeroPowerBehavior(BRAKE);
-        intakeMotor.setZeroPowerBehavior(BRAKE);
+        transferMotor.setZeroPowerBehavior(BRAKE);
 
         launcher.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
         launcher.setPIDFCoefficients(DcMotor.RunMode.RUN_USING_ENCODER, new PIDFCoefficients(40, 0, 0, 12.5));
 
         leftIntakeServo.setPower(0);
         rightIntakeServo.setPower(0);
-        windmillServo.setPower(0);
 
         rightIntakeServo.setDirection(DcMotorSimple.Direction.REVERSE);
-        windmillServo.setDirection(DcMotorSimple.Direction.REVERSE);
 
         telemetry.addData("Status", "Initialized");
     }
@@ -123,14 +133,21 @@ public class Buzzy extends OpMode {
             imu.resetYaw();
         }
 
-        mecanumDrive(-gamepad1.left_stick_y, -gamepad1.left_stick_x, gamepad1.right_stick_x);
+        mecanumDrive(-gamepad1.left_stick_y, gamepad1.left_stick_x, gamepad1.right_stick_x);
 
-        intakePower = gamepad1.right_trigger - gamepad1.left_trigger;
+        // A = intake, B = outtake (transferMotor is NOT run here)
+        if (gamepad1.a) {
+            intakePower = 1.0;
+        } else if (gamepad1.b) {
+            intakePower = -1.0;
+        } else {
+            intakePower = 0.0;
+        }
 
+        // Right trigger = shoot. Runs the transfer motor once the launcher is at speed.
         launch();
 
         intake.setPower(intakePower);
-        intakeMotor.setPower(intakePower);
         leftIntakeServo.setPower(intakePower);
         rightIntakeServo.setPower(intakePower);
 
@@ -140,7 +157,8 @@ public class Buzzy extends OpMode {
         }
         telemetry.addData("Launcher", "Vel: %.0f, Ready: %b", launcher.getVelocity(), isReadyToLaunch());
         telemetry.addData("Heading", "%.1f deg", Math.toDegrees(imu.getRobotYawPitchRollAngles().getYaw(AngleUnit.RADIANS)));
-        telemetry.addData("Triggers", "left (%.2f), right (%.2f)", gamepad1.left_trigger, gamepad1.right_trigger);
+        telemetry.addData("Shoot trigger", "%.2f", gamepad1.right_trigger);
+        telemetry.addData("Transfer", "%.2f", transferMotor.getPower());
     }
 
     @Override
@@ -150,8 +168,6 @@ public class Buzzy extends OpMode {
     void mecanumDrive(double forward, double strafe, double rotate) {
         // Read current robot heading in radians from the IMU
         double botHeading = imu.getRobotYawPitchRollAngles().getYaw(AngleUnit.RADIANS);
-
-        // Rotate drive vector counter to robot's heading to make control Field-Oriented
         double rotX = strafe * Math.cos(-botHeading) - forward * Math.sin(-botHeading);
         double rotY = strafe * Math.sin(-botHeading) + forward * Math.cos(-botHeading);
 
@@ -169,22 +185,35 @@ public class Buzzy extends OpMode {
         rightBackDrive.setPower(rightBackPower);
     }
 
+        // Rotate drive vector counter to robot's heading to make control Field-Oriented
+
     boolean isReadyToLaunch() {
+        return launcherReady;
+    }
+
+    // Call once per loop. Latches ready on at LAUNCHER_MIN_VELOCITY and only
+    // releases below LAUNCHER_DROPOUT_VELOCITY (or when the launcher is off).
+    void updateLauncherReady(boolean shootPressed) {
         double currentVel = launcher.getVelocity();
-        double error = Math.abs(LAUNCHER_TARGET_VELOCITY - currentVel);
-        return error <= (LAUNCHER_TARGET_VELOCITY * VELOCITY_TOLERANCE_PCT);
+        if (!shootPressed) {
+            launcherReady = false;
+        } else if (!launcherReady && currentVel >= LAUNCHER_MIN_VELOCITY) {
+            launcherReady = true;
+        } else if (launcherReady && currentVel < LAUNCHER_DROPOUT_VELOCITY) {
+            launcherReady = false;
+        }
     }
 
     void launch() {
-        boolean currentRightBumper = gamepad1.right_bumper;
+        boolean shootPressed = gamepad1.right_trigger > SHOOT_TRIGGER_THRESHOLD;
 
-        // On rising edge of button press (right when driver triggers launch):
+        // On rising edge of the shoot trigger (right when driver starts a launch):
         // Sample clean resting battery voltage and update PIDF coefficients ONCE.
-        if (currentRightBumper && !lastRightBumper && batteryVoltageSensor != null) {
+        if (shootPressed && !lastShootPressed && batteryVoltageSensor != null) {
             double restVoltage = batteryVoltageSensor.getVoltage();
             if (restVoltage > 0) {
-                double nominalVoltage = 12.0; // Standard nominal FTC battery voltage
-                double baseF = 12.5; 
+                double nominalVoltage = 13.0; // Standard nominal FTC battery voltage
+                double baseF = 13;
                 double compensatedF = baseF * (nominalVoltage / restVoltage);
 
                 launcher.setPIDFCoefficients(
@@ -193,19 +222,23 @@ public class Buzzy extends OpMode {
                 );
             }
         }
-        lastRightBumper = currentRightBumper;
+        lastShootPressed = shootPressed;
 
-        if (currentRightBumper) {
+        if (shootPressed) {
             launcher.setVelocity(LAUNCHER_TARGET_VELOCITY);
         } else {
             launcher.setVelocity(0);
         }
+        updateLauncherReady(shootPressed);
 
-        if (currentRightBumper && isReadyToLaunch()) {
-            windmillServo.setPower(1);
-            intakePower += 0.5;
+        // Left trigger = manual transfer override (feeds even if the launcher isn't at speed)
+        boolean manualTransfer = gamepad1.left_trigger > SHOOT_TRIGGER_THRESHOLD;
+
+        // Transfer runs automatically while shooting at a valid speed, or manually on left trigger
+        if ((shootPressed && isReadyToLaunch()) || manualTransfer) {
+            transferMotor.setPower(TRANSFER_POWER);
         } else {
-            windmillServo.setPower(0);
+            transferMotor.setPower(0);
         }
     }
 }
