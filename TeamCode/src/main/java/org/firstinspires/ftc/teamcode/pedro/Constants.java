@@ -1,6 +1,10 @@
 package org.firstinspires.ftc.teamcode.pedro;
 
+import com.pedropathing.algorithm.ForesightConfig;
+import com.pedropathing.controllers.Controller;
 import com.pedropathing.follower.Follower;
+import com.pedropathing.math.Matrix;
+import com.pedropathing.math.Vector2D;
 import com.pedropathing.revhub.drivetrains.MecanumConfig;
 import com.pedropathing.revhub.localizers.PinpointConfig;
 import com.qualcomm.hardware.gobilda.GoBildaPinpointDriver;
@@ -47,9 +51,34 @@ public class Constants {
         c.offsetUnits.set(DistanceUnit.INCH);
     });
 
+    public static ForesightConfig foresightConfig = new ForesightConfig(
+            c -> {
+                Controller primaryTranslationalForward = Controller.proportional(0.2298664142665787);
+                Controller secondaryTranslationalForward = Controller.proportional(0.08492949792779014);
+                Controller primaryTranslationalLateral = Controller.proportional(0.2537193969975188);
+                Controller secondaryTranslationalLateral = Controller.proportional(0.09374253768343545);
+
+                c.forwardTranslational.set(Controller.piecewise(secondaryTranslationalForward).put(2.5, primaryTranslationalForward));
+                c.strafeTranslational.set(Controller.piecewise(secondaryTranslationalLateral).put(2.5, primaryTranslationalLateral));
+
+                c.coast.set(Controller.proportionalFeedforward(0.017338796245410657));
+                c.brake.set(Controller.proportionalFeedforward(0.014737976808599057));
+
+                c.headingFeedback.set(Controller.proportional(3.304660017909466));
+                c.headingBrakeCoefficients.set(Vector2D.cartesian(0.04385059287911177, 0.006604906812919172));
+
+                c.linearBrakeCoefficients.set(Matrix.diag(0.05345606352480582, 0.04327842977617578));
+                c.quadraticBrakeCoefficients.set(Matrix.diag(0.0017861423482668406, 0.0018716646679608592));
+
+                c.maxAchievableForwardVelocity.set(58.96869314213112);
+                c.maxAchievableStrafeVelocity.set(49.70548645785865);
+                c.naturalForwardDeceleration.set(31.72528915860336);
+                c.naturalStrafeDeceleration.set(53.34188231978106);
+            }
+    );
     // TODO: after running the "Foresight Tuner", add its ForesightConfig here and return
     // new Follower(new PinpointLocalizer(h, localizerConfig), new Mecanum(h, drivetrainConfig), new Foresight(foresightConfig));
-    public static Follower create(HardwareMap h) {
-        return null;
-    }
+//    public static Follower create(HardwareMap h) {
+//        return null;
+//    }
 }
