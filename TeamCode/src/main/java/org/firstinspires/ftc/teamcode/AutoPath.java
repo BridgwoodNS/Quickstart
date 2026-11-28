@@ -1,27 +1,58 @@
 package org.firstinspires.ftc.teamcode;
 
-import com.pedropathing.api.Paths;
+import static com.pedropathing.ivy.commands.Commands.*;
+import static com.pedropathing.ivy.groups.Groups.*;
+import static com.pedropathing.ivy.pedro.PedroCommands.*;
+import static com.qualcomm.robotcore.hardware.DcMotor.ZeroPowerBehavior.BRAKE;
 
+import com.qualcomm.hardware.limelightvision.LLResult;
+import com.qualcomm.hardware.limelightvision.Limelight3A;
+import com.pedropathing.api.Paths;
 import com.pedropathing.api.PoseFactory;
 import com.pedropathing.follower.Follower;
-import com.pedropathing.math.Pose;
-import com.pedropathing.paths.Path;
 import com.pedropathing.ivy.Command;
 import com.pedropathing.ivy.Scheduler;
-import static com.pedropathing.ivy.Scheduler.schedule;
-import static com.pedropathing.ivy.commands.Commands.*;
-import static com.pedropathing.ivy.groups.Groups.sequential;
-import static com.pedropathing.ivy.pedro.PedroCommands.follow;
+import com.pedropathing.math.Pose;
+import com.pedropathing.paths.Path;
 import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
+import com.qualcomm.robotcore.hardware.CRServo;
+import com.qualcomm.robotcore.hardware.DcMotor;
+import com.qualcomm.robotcore.hardware.DcMotorEx;
+import com.qualcomm.robotcore.hardware.DcMotorSimple;
+import com.qualcomm.robotcore.hardware.PIDFCoefficients;
+import com.qualcomm.robotcore.hardware.VoltageSensor;
 
+import org.firstinspires.ftc.robotcore.external.hardware.camera.WebcamName;
 import org.firstinspires.ftc.teamcode.pedro.Constants;
+import org.firstinspires.ftc.vision.VisionPortal;
+import org.firstinspires.ftc.vision.apriltag.AprilTagDetection;
+import org.firstinspires.ftc.vision.apriltag.AprilTagProcessor;
+
+import java.util.List;
 
 @Autonomous(name = "AutoPath", group = "Autonomous")
 public class AutoPath extends LinearOpMode {
 
     private Follower follower;
 
+    // Hardware Members (Buzzy Setup)
+    private DcMotorEx launcher = null;
+    private DcMotor intake = null;
+    private CRServo leftIntakeServo = null;
+    private CRServo rightIntakeServo = null;
+    private CRServo windmillServo = null;
+    private VoltageSensor batteryVoltageSensor = null;
+
+    // Vision Members (Limelight & AprilTag)
+    private Limelight3A limelight = null;
+    private AprilTagProcessor aprilTag = null;
+    private VisionPortal visionPortal = null;
+
+    // Launcher Constants
+    public static final int LAUNCHER_TARGET_VELOCITY = 1250; // 2678 RPM
+
+    // Pedro Pathing Pose Definitions
     private final PoseFactory poseFactory = PoseFactory.degrees();
 
     private final Pose start = poseFactory.of(56, 8, 90);
@@ -41,29 +72,89 @@ public class AutoPath extends LinearOpMode {
     private final Pose goToPark = poseFactory.of(8.1217, 120.2887, 0);
     private final Pose goToParkControl1 = poseFactory.of(48.6328, 111.7171, 0);
 
-    // Autonomous routine
+    /**
+     * Builds the Autonomous Ivy Command Structure.
+     */
     public Command autoRoutine() {
+        Command shootIfTagSeen = conditional(
+                this::seesAprilTag,
+                sequential(
+                        instant(() -> {
+                            startLauncher();
+                            startTransfer();
+                        }),
+                        waitMs(2000),
+                        instant(this::stopFullShooting)
+                ),
+                instant(() -> {}) // No-op if no AprilTags seen
+        );
+
         return sequential(
-                follow(follower, startdrivetoshootspot()),
-                follow(follower, grabballsonfloor()),
+                // 1. Spin up launcher to target speed while driving to shoot spot
+                parallel(
+                        instant(this::startLauncher),
+                        follow(follower, startdrivetoshootspot())
+                ),
+
+                // 2. Wait 2 seconds and run transfer/intakeMotor
+                instant(() -> {
+                    startTransfer();
+                    startIntake();
+                }),
+                waitMs(2000),
+                instant(this::stopTransfer),
+
+                // 3. Drive grabballsonfloor path with intake running
+                parallel(
+                        instant(this::startIntake),
+                        follow(follower, grabballsonfloor())
+                ),
+
+                // 4. Continue paths with intake running
                 follow(follower, backup()),
                 follow(follower, goBackForMissedBalls()),
+
+                // Stop intake when robot begins checkHiveTilt path
+                instant(this::stopIntake),
                 follow(follower, checkHiveTilt()),
+
+                // 5. Wait 1 second at the end of checkHiveTilt pose
+                waitMs(1000),
+
+                // If Limelight/AprilTag sees tags, run launcher & transfer for 2 sec
+                shootIfTagSeen,
+
+                // 6. Follow remaining paths
                 follow(follower, goOtherSide()),
                 follow(follower, lineUpToShootOtherSide()),
-                follow(follower, goToPark())
+                follow(follower, goToPark()),
+
+                // Final cleanup
+                instant(() -> {
+                    stopFullShooting();
+                    stopIntake();
+                })
         );
     }
 
     @Override
     public void runOpMode() {
         Scheduler.reset();
+
+        // Hardware initialization (Buzzy Setup & Vision)
+        initHardware();
+
         follower = Constants.create(hardwareMap);
         follower.setPose(start);
         follower.update();
 
+        telemetry.addData("Status", "Initialized AutoPath");
+        telemetry.update();
+
         waitForStart();
-        schedule(autoRoutine());
+
+        // Schedule Ivy autonomous command sequence
+        Scheduler.schedule(autoRoutine());
 
         while (opModeIsActive()) {
             follower.update();
@@ -72,6 +163,7 @@ public class AutoPath extends LinearOpMode {
             telemetry.addData("x", follower.pose().x());
             telemetry.addData("y", follower.pose().y());
             telemetry.addData("heading", follower.pose().heading());
+            telemetry.addData("AprilTags Seen", seesAprilTag());
 
             if (follower.currentPath() != null) {
                 telemetry.addData("Current path distance remaining", follower.distanceToEndpoint());
@@ -80,7 +172,131 @@ public class AutoPath extends LinearOpMode {
 
             telemetry.update();
         }
+
+        if (visionPortal != null) {
+            visionPortal.close();
+        }
     }
+
+    // ----------------------------------------------------------------------------------
+    // HARDWARE HELPER METHODS
+    // ----------------------------------------------------------------------------------
+
+    private void initHardware() {
+        try {
+            intake = hardwareMap.get(DcMotor.class, "intake");
+            launcher = hardwareMap.get(DcMotorEx.class, "launcher");
+            windmillServo = hardwareMap.get(CRServo.class, "windmillServo");
+            leftIntakeServo = hardwareMap.get(CRServo.class, "leftIntakeServo");
+            rightIntakeServo = hardwareMap.get(CRServo.class, "rightIntakeServo");
+
+            intake.setZeroPowerBehavior(BRAKE);
+            launcher.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
+            launcher.setPIDFCoefficients(DcMotor.RunMode.RUN_USING_ENCODER, new PIDFCoefficients(40, 0, 0, 12.5));
+
+            leftIntakeServo.setPower(0);
+            rightIntakeServo.setPower(0);
+            windmillServo.setPower(0);
+
+            rightIntakeServo.setDirection(DcMotorSimple.Direction.REVERSE);
+            windmillServo.setDirection(DcMotorSimple.Direction.REVERSE);
+        } catch (Exception e) {
+            telemetry.addData("Hardware Warning", "Some motor/servo devices missing from config");
+        }
+
+        try {
+            batteryVoltageSensor = hardwareMap.voltageSensor.iterator().next();
+        } catch (Exception e) {
+            batteryVoltageSensor = null;
+        }
+
+        // Initialize Limelight or VisionPortal AprilTag detector
+        try {
+            limelight = hardwareMap.get(Limelight3A.class, "limelight");
+            limelight.pipelineSwitch(0);
+            limelight.start();
+        } catch (Exception e) {
+            limelight = null;
+        }
+
+        if (limelight == null) {
+            try {
+                aprilTag = new AprilTagProcessor.Builder().build();
+                visionPortal = new VisionPortal.Builder()
+                        .setCamera(hardwareMap.get(WebcamName.class, "Webcam 1"))
+                        .addProcessor(aprilTag)
+                        .build();
+            } catch (Exception e) {
+                aprilTag = null;
+                visionPortal = null;
+            }
+        }
+    }
+
+    private boolean seesAprilTag() {
+        if (limelight != null) {
+            LLResult result = limelight.getLatestResult();
+            if (result != null && result.isValid() && !result.getFiducialResults().isEmpty()) {
+                return true;
+            }
+        }
+        if (aprilTag != null) {
+            List<AprilTagDetection> currentDetections = aprilTag.getDetections();
+            return !currentDetections.isEmpty();
+        }
+        return false;
+    }
+
+    private void startLauncher() {
+        if (launcher != null) {
+            if (batteryVoltageSensor != null) {
+                double restVoltage = batteryVoltageSensor.getVoltage();
+                if (restVoltage > 0) {
+                    double compensatedF = 12.5 * (12.0 / restVoltage);
+                    launcher.setPIDFCoefficients(
+                            DcMotor.RunMode.RUN_USING_ENCODER,
+                            new PIDFCoefficients(40, 0, 0, compensatedF)
+                    );
+                }
+            }
+            launcher.setVelocity(LAUNCHER_TARGET_VELOCITY);
+        }
+    }
+
+    private void stopLauncher() {
+        if (launcher != null) {
+            launcher.setVelocity(0);
+        }
+    }
+
+    private void startIntake() {
+        if (intake != null) intake.setPower(1.0);
+        if (leftIntakeServo != null) leftIntakeServo.setPower(1.0);
+        if (rightIntakeServo != null) rightIntakeServo.setPower(1.0);
+    }
+
+    private void stopIntake() {
+        if (intake != null) intake.setPower(0);
+        if (leftIntakeServo != null) leftIntakeServo.setPower(0);
+        if (rightIntakeServo != null) rightIntakeServo.setPower(0);
+    }
+
+    private void startTransfer() {
+        if (windmillServo != null) windmillServo.setPower(1.0);
+    }
+
+    private void stopTransfer() {
+        if (windmillServo != null) windmillServo.setPower(0);
+    }
+
+    private void stopFullShooting() {
+        stopLauncher();
+        stopTransfer();
+    }
+
+    // ----------------------------------------------------------------------------------
+    // PEDRO PATH DEFINITIONS
+    // ----------------------------------------------------------------------------------
 
     public Path startdrivetoshootspot() {
         return Paths.curve(start, startdrivetoshootspotControl1, startdrivetoshootspot).linear(start, startdrivetoshootspot);
