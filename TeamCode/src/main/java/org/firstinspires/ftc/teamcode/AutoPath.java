@@ -50,7 +50,7 @@ public class AutoPath extends LinearOpMode {
     private VisionPortal visionPortal = null;
 
     // Launcher Constants
-    public static final int LAUNCHER_TARGET_VELOCITY = 1250; // 2678 RPM
+    public static final int LAUNCHER_TARGET_VELOCITY = 1325; // 2678 RPM
 
     // Pedro Pathing Pose Definitions
     private final PoseFactory poseFactory = PoseFactory.degrees();
@@ -116,6 +116,7 @@ public class AutoPath extends LinearOpMode {
 
                 // Stop intake when robot begins checkHiveTilt path
                 instant(this::stopIntake),
+                instant(this::startLauncher),
                 follow(follower, checkHiveTilt()),
 
                 // 5. Wait 1 second at the end of checkHiveTilt pose
@@ -123,10 +124,15 @@ public class AutoPath extends LinearOpMode {
 
                 // If Limelight/AprilTag sees tags, run launcher & transfer for 2 sec
                 shootIfTagSeen,
+                instant(this::stopFullShooting),
 
                 // 6. Follow remaining paths
                 follow(follower, goOtherSide()),
+                instant(this::startLauncher),
                 follow(follower, lineUpToShootOtherSide()),
+                instant(this::startTransfer),
+                waitMs(2000),
+                instant(this::stopFullShooting),
                 follow(follower, goToPark()),
 
                 // Final cleanup
@@ -252,7 +258,7 @@ public class AutoPath extends LinearOpMode {
             if (batteryVoltageSensor != null) {
                 double restVoltage = batteryVoltageSensor.getVoltage();
                 if (restVoltage > 0) {
-                    double compensatedF = 12.5 * (12.0 / restVoltage);
+                    double compensatedF = 13 * (13.0 / restVoltage);
                     launcher.setPIDFCoefficients(
                             DcMotor.RunMode.RUN_USING_ENCODER,
                             new PIDFCoefficients(40, 0, 0, compensatedF)
