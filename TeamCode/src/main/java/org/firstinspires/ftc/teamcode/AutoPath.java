@@ -62,15 +62,15 @@ public class AutoPath extends LinearOpMode {
     private final Pose grabballsonfloor = poseFactory.of(8.6233, 7.1566, -102.5746);
     private final Pose grabballsonfloorControl1 = poseFactory.of(11.6241, 20.6092, 0);
     private final Pose backup = poseFactory.of(8.3207, 26.2561, -89.0921);
-    private final Pose goBackForMissedBalls = poseFactory.of(7.6015, 8.0187, -92.2583);
+    private final Pose goBackForMissedBalls = poseFactory.of(7.6015, 7.0187, -92.2583);
     private final Pose checkHiveTiltStart = poseFactory.of(7.6015, 8.0187, -90);
-    private final Pose checkHiveTilt = poseFactory.of(52.6048, 14.0559, -90);
+    private final Pose checkHiveTilt = poseFactory.of(56.6048, 14.0559, -90);
     private final Pose goOtherSide = poseFactory.of(19.3481, 102.3697, -80.7945);
-    private final Pose goOtherSideControl1 = poseFactory.of(27.0182, 55.0417, 0);
+    private final Pose goOtherSideControl1 = poseFactory.of(18.72, 50.64, 0);
     private final Pose lineUpToShootOtherSideStart = poseFactory.of(19.3481, 102.3697, -88);
-    private final Pose lineUpToShootOtherSide = poseFactory.of(59.0638, 130.9621, 90);
+    private final Pose lineUpToShootOtherSide = poseFactory.of(59.0638, 129, 90);
     private final Pose goToParkStart = poseFactory.of(59.0638, 130.9621, 90);
-    private final Pose goToPark = poseFactory.of(8.1217, 120.2887, 0);
+    private final Pose goToPark = poseFactory.of(9, 120.2887, 0);
     private final Pose goToParkControl1 = poseFactory.of(48.6328, 111.7171, 0);
 
     /**
