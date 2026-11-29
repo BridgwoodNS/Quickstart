@@ -171,6 +171,12 @@ public class Buzzy extends OpMode {
 
     @Override
     public void start() {
+        if (follower != null) {
+            usingStoredPose = PoseStorage.lastPose != null;
+            Pose startPose = usingStoredPose ? PoseStorage.lastPose : defaultStartPose;
+            follower.setPose(startPose);
+            follower.update();
+        }
     }
 
     @Override

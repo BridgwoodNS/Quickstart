@@ -158,6 +158,10 @@ public class AutoPath extends LinearOpMode {
         follower.setPose(start);
         follower.update();
 
+
+        // Save start pose to PoseStorage immediately on init
+        PoseStorage.lastPose = start;
+
         telemetry.addData("Status", "Initialized AutoPath");
         telemetry.update();
 
@@ -171,7 +175,7 @@ public class AutoPath extends LinearOpMode {
             Scheduler.execute();
 
             // Save every loop so TeleOp gets a recent pose even if auto is stopped early.
-            PoseStorage.lastPose = follower.pose();
+          //  PoseStorage.lastPose = follower.pose();
 
             telemetry.addData("x", follower.pose().x());
             telemetry.addData("y", follower.pose().y());
@@ -184,6 +188,11 @@ public class AutoPath extends LinearOpMode {
             }
 
             telemetry.update();
+        }
+
+        // Save final pose when Auto finishes or is stopped
+        if (follower != null) {
+            PoseStorage.lastPose = follower.pose();
         }
 
         if (visionPortal != null) {
