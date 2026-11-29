@@ -39,6 +39,7 @@ public class AutoPath extends LinearOpMode {
     // Hardware Members (Buzzy Setup)
     private DcMotorEx launcher = null;
     private DcMotor intake = null;
+    private DcMotor transferMotor = null; // configured as "intakeMotor" on the robot
     private CRServo leftIntakeServo = null;
     private CRServo rightIntakeServo = null;
     private CRServo windmillServo = null;
@@ -109,10 +110,13 @@ public class AutoPath extends LinearOpMode {
                         instant(this::startIntake),
                         follow(follower, grabballsonfloor())
                 ),
+                waitMs(1000),
+
 
                 // 4. Continue paths with intake running
                 follow(follower, backup()),
                 follow(follower, goBackForMissedBalls()),
+                waitMs(1000),
 
                 // Stop intake when robot begins checkHiveTilt path
                 instant(this::stopIntake),
@@ -166,6 +170,9 @@ public class AutoPath extends LinearOpMode {
             follower.update();
             Scheduler.execute();
 
+            // Save every loop so TeleOp gets a recent pose even if auto is stopped early.
+            PoseStorage.lastPose = follower.pose();
+
             telemetry.addData("x", follower.pose().x());
             telemetry.addData("y", follower.pose().y());
             telemetry.addData("heading", follower.pose().heading());
@@ -189,25 +196,58 @@ public class AutoPath extends LinearOpMode {
     // ----------------------------------------------------------------------------------
 
     private void initHardware() {
+        // Each device gets its own try/catch so one missing device can't
+        // prevent the others (e.g. the launcher) from initializing.
         try {
             intake = hardwareMap.get(DcMotor.class, "intake");
-            launcher = hardwareMap.get(DcMotorEx.class, "launcher");
-            windmillServo = hardwareMap.get(CRServo.class, "windmillServo");
-            leftIntakeServo = hardwareMap.get(CRServo.class, "leftIntakeServo");
-            rightIntakeServo = hardwareMap.get(CRServo.class, "rightIntakeServo");
-
             intake.setZeroPowerBehavior(BRAKE);
+        } catch (Exception e) {
+            intake = null;
+            telemetry.addData("Hardware Warning", "'intake' missing from config");
+        }
+
+        try {
+            transferMotor = hardwareMap.get(DcMotor.class, "intakeMotor");
+            transferMotor.setZeroPowerBehavior(BRAKE);
+            transferMotor.setPower(0);
+        } catch (Exception e) {
+            transferMotor = null;
+            telemetry.addData("Hardware Warning", "'intakeMotor' (transfer) missing from config");
+        }
+
+        try {
+            launcher = hardwareMap.get(DcMotorEx.class, "launcher");
             launcher.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
             launcher.setPIDFCoefficients(DcMotor.RunMode.RUN_USING_ENCODER, new PIDFCoefficients(40, 0, 0, 12.5));
-
-            leftIntakeServo.setPower(0);
-            rightIntakeServo.setPower(0);
-            windmillServo.setPower(0);
-
-            rightIntakeServo.setDirection(DcMotorSimple.Direction.REVERSE);
-            windmillServo.setDirection(DcMotorSimple.Direction.REVERSE);
         } catch (Exception e) {
-            telemetry.addData("Hardware Warning", "Some motor/servo devices missing from config");
+            launcher = null;
+            telemetry.addData("Hardware Warning", "'launcher' missing from config");
+        }
+
+        try {
+            leftIntakeServo = hardwareMap.get(CRServo.class, "leftIntakeServo");
+            leftIntakeServo.setPower(0);
+        } catch (Exception e) {
+            leftIntakeServo = null;
+            telemetry.addData("Hardware Warning", "'leftIntakeServo' missing from config");
+        }
+
+        try {
+            rightIntakeServo = hardwareMap.get(CRServo.class, "rightIntakeServo");
+            rightIntakeServo.setDirection(DcMotorSimple.Direction.REVERSE);
+            rightIntakeServo.setPower(0);
+        } catch (Exception e) {
+            rightIntakeServo = null;
+            telemetry.addData("Hardware Warning", "'rightIntakeServo' missing from config");
+        }
+
+        // Dummy servo (no longer physically on the robot) -- optional, no warning if absent.
+        try {
+            windmillServo = hardwareMap.get(CRServo.class, "windmillServo");
+            windmillServo.setDirection(DcMotorSimple.Direction.REVERSE);
+            windmillServo.setPower(0);
+        } catch (Exception e) {
+            windmillServo = null;
         }
 
         try {
@@ -289,10 +329,12 @@ public class AutoPath extends LinearOpMode {
 
     private void startTransfer() {
         if (windmillServo != null) windmillServo.setPower(1.0);
+        if (transferMotor != null) transferMotor.setPower(1.0);
     }
 
     private void stopTransfer() {
         if (windmillServo != null) windmillServo.setPower(0);
+        if (transferMotor != null) transferMotor.setPower(0);
     }
 
     private void stopFullShooting() {

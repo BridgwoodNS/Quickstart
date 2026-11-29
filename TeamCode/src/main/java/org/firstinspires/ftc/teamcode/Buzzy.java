@@ -2,6 +2,13 @@ package org.firstinspires.ftc.teamcode;
 
 import static com.qualcomm.robotcore.hardware.DcMotor.ZeroPowerBehavior.BRAKE;
 
+import com.pedropathing.api.Paths;
+import com.pedropathing.api.PoseFactory;
+import com.pedropathing.follower.Follower;
+import com.pedropathing.math.Pose;
+import com.qualcomm.hardware.limelightvision.LLResult;
+import com.qualcomm.hardware.limelightvision.LLResultTypes;
+import com.qualcomm.hardware.limelightvision.Limelight3A;
 import com.qualcomm.hardware.rev.RevHubOrientationOnRobot;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
@@ -12,8 +19,12 @@ import com.qualcomm.robotcore.hardware.DcMotorSimple;
 import com.qualcomm.robotcore.hardware.IMU;
 import com.qualcomm.robotcore.hardware.PIDFCoefficients;
 import com.qualcomm.robotcore.hardware.VoltageSensor;
+import com.qualcomm.robotcore.util.Range;
+
+import java.util.List;
 
 import org.firstinspires.ftc.robotcore.external.navigation.AngleUnit;
+import org.firstinspires.ftc.teamcode.pedro.Constants;
 
 @TeleOp(name = "Chicken", group = "Test")
 //@Disabled
@@ -35,6 +46,29 @@ public class Buzzy extends OpMode {
 
     // IMU member variable for Field-Oriented Control
     private IMU imu = null;
+
+    // Pedro follower: tracks the global field pose (Pinpoint) and drives auto-align paths.
+    // The IMU above is still used ONLY for field-centric manual driving.
+    private Follower follower = null;
+    private boolean usingStoredPose = false;
+    private boolean lastAlignPressed = false;
+
+    private final PoseFactory poseFactory = PoseFactory.degrees();
+    // Used only when no pose was handed over from auto (e.g. after a power cycle / redeploy).
+    private final Pose defaultStartPose = poseFactory.of(56, 8, 90);
+    // Left bumper drives to whichever of these is closest.
+    private final Pose alignPoseA = poseFactory.of(34, 14, 240);
+    private final Pose alignPoseB = poseFactory.of(34, 128, 120);
+    // Stick deflection that cancels an auto-align and gives control back to the driver
+    public static final double STICK_CANCEL_THRESHOLD = 0.1;
+
+    // Limelight hive aiming (hold left trigger). Turns toward the average of all visible AprilTags;
+    // the driver keeps control of translation with the left stick.
+    private Limelight3A limelight = null;
+    public static final double AIM_KP = 0.02;          // turn power per degree of tx error
+    public static final double AIM_MAX_TURN = 0.5;     // cap on auto-turn power
+    public static final double AIM_TOLERANCE_DEG = 1.0; // stop turning when this close
+    private Double lastHiveTx = null;                  // for telemetry
 
 
     //2800 ticks/sec = 6000 rpm
@@ -111,6 +145,23 @@ public class Buzzy extends OpMode {
 
         rightIntakeServo.setDirection(DcMotorSimple.Direction.REVERSE);
 
+        // Follower uses the same drive motors with the same directions (see pedro/Constants.java).
+        follower = Constants.create(hardwareMap);
+        usingStoredPose = PoseStorage.lastPose != null;
+        follower.setPose(usingStoredPose ? PoseStorage.lastPose : defaultStartPose);
+        follower.update();
+
+        // Limelight is optional: if it's missing, TeleOp still runs and left trigger just won't aim.
+        try {
+            limelight = hardwareMap.get(Limelight3A.class, "limelight");
+            limelight.pipelineSwitch(0); // AprilTag pipeline (same as AutoPath)
+            limelight.start();
+        } catch (Exception e) {
+            limelight = null;
+            telemetry.addData("Hardware Warning", "'limelight' missing from config");
+        }
+
+        telemetry.addData("Pose source", usingStoredPose ? "From auto" : "DEFAULT (no auto pose)");
         telemetry.addData("Status", "Initialized");
     }
 
@@ -133,7 +184,42 @@ public class Buzzy extends OpMode {
             imu.resetYaw();
         }
 
-        mecanumDrive(-gamepad1.left_stick_y, gamepad1.left_stick_x, gamepad1.right_stick_x);
+        follower.update();
+
+        // Left bumper (on press) = auto-drive and align to the closest shooting pose
+        boolean alignPressed = gamepad1.left_bumper;
+        if (alignPressed && !lastAlignPressed) {
+            Pose current = follower.pose();
+            Pose target = closestAlignPose(current);
+            follower.follow(Paths.line(current, target).linear(current, target));
+        }
+        lastAlignPressed = alignPressed;
+
+        // Only one thing may drive the wheels each loop: the follower OR manual driving.
+        // The follower keeps control while following AND while holding the final pose,
+        // until the driver moves a stick.
+        boolean autoDriving = follower.following() || follower.holding();
+        boolean sticksMoved = Math.abs(gamepad1.left_stick_x) > STICK_CANCEL_THRESHOLD
+                || Math.abs(gamepad1.left_stick_y) > STICK_CANCEL_THRESHOLD
+                || Math.abs(gamepad1.right_stick_x) > STICK_CANCEL_THRESHOLD;
+        // Left trigger held = Limelight hive aim. Also takes over from a bumper auto-align.
+        boolean aimHeld = gamepad1.left_trigger > SHOOT_TRIGGER_THRESHOLD;
+        if (autoDriving && (sticksMoved || aimHeld)) {
+            follower.stop();
+            autoDriving = false;
+        }
+        lastHiveTx = null;
+        if (!autoDriving) {
+            double rotate = gamepad1.right_stick_x;
+            if (aimHeld) {
+                lastHiveTx = hiveTx();
+                if (lastHiveTx != null) {
+                    rotate = aimTurnPower(lastHiveTx);
+                }
+                // No tags visible -> driver keeps the right stick so they can turn to find the hive.
+            }
+            mecanumDrive(-gamepad1.left_stick_y, gamepad1.left_stick_x, rotate);
+        }
 
         // A = intake, B = outtake (transferMotor is NOT run here)
         if (gamepad1.a) {
@@ -159,6 +245,51 @@ public class Buzzy extends OpMode {
         telemetry.addData("Heading", "%.1f deg", Math.toDegrees(imu.getRobotYawPitchRollAngles().getYaw(AngleUnit.RADIANS)));
         telemetry.addData("Shoot trigger", "%.2f", gamepad1.right_trigger);
         telemetry.addData("Transfer", "%.2f", transferMotor.getPower());
+        Pose pose = follower.pose();
+        telemetry.addData("Field pose", "x %.1f, y %.1f, h %.1f deg",
+                pose.x(), pose.y(), Math.toDegrees(pose.heading()));
+        telemetry.addData("Pose source", usingStoredPose ? "From auto" : "DEFAULT (no auto pose)");
+        telemetry.addData("Auto-align", autoDriving ? "ACTIVE (move sticks to cancel)" : "off");
+        if (limelight == null) {
+            telemetry.addData("Hive aim", "NO LIMELIGHT");
+        } else if (!aimHeld) {
+            telemetry.addData("Hive aim", "off (hold LT)");
+        } else if (lastHiveTx == null) {
+            telemetry.addData("Hive aim", "NO TAGS - turn manually");
+        } else {
+            telemetry.addData("Hive aim", "tx %.1f deg %s", lastHiveTx,
+                    Math.abs(lastHiveTx) <= AIM_TOLERANCE_DEG ? "ALIGNED" : "");
+        }
+    }
+
+    // Average horizontal angle (degrees) to all visible AprilTags, or null if none are seen.
+    // Positive tx = tags are to the right of the camera's crosshair.
+    private Double hiveTx() {
+        if (limelight == null) return null;
+        LLResult result = limelight.getLatestResult();
+        if (result == null || !result.isValid()) return null;
+        List<LLResultTypes.FiducialResult> tags = result.getFiducialResults();
+        if (tags == null || tags.isEmpty()) return null;
+        double sum = 0;
+        for (LLResultTypes.FiducialResult tag : tags) {
+            sum += tag.getTargetXDegrees();
+        }
+        return sum / tags.size();
+    }
+
+    // Proportional turn toward the hive. Positive rotate turns the robot right (clockwise)
+    // in mecanumDrive(), and positive tx means the hive is to the right, so the signs match.
+    // If the robot turns AWAY from the hive on the first test, flip the sign here.
+    private double aimTurnPower(double tx) {
+        if (Math.abs(tx) <= AIM_TOLERANCE_DEG) return 0;
+        return Range.clip(AIM_KP * tx, -AIM_MAX_TURN, AIM_MAX_TURN);
+    }
+
+    // Returns whichever align pose is closest (straight-line distance) to the given pose.
+    private Pose closestAlignPose(Pose current) {
+        double distA = Math.hypot(alignPoseA.x() - current.x(), alignPoseA.y() - current.y());
+        double distB = Math.hypot(alignPoseB.x() - current.x(), alignPoseB.y() - current.y());
+        return distA <= distB ? alignPoseA : alignPoseB;
     }
 
     @Override
@@ -231,8 +362,8 @@ public class Buzzy extends OpMode {
         }
         updateLauncherReady(shootPressed);
 
-        // Left trigger = manual transfer override (feeds even if the launcher isn't at speed)
-        boolean manualTransfer = gamepad1.left_trigger > SHOOT_TRIGGER_THRESHOLD;
+        // D-pad down = manual transfer override (feeds even if the launcher isn't at speed)
+        boolean manualTransfer = gamepad1.dpad_down;
 
         // Transfer runs automatically while shooting at a valid speed, or manually on left trigger
         if ((shootPressed && isReadyToLaunch()) || manualTransfer) {
