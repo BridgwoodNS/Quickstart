@@ -175,7 +175,12 @@ public class AutoPath extends LinearOpMode {
             Scheduler.execute();
 
             // Save every loop so TeleOp gets a recent pose even if auto is stopped early.
-          //  PoseStorage.lastPose = follower.pose();
+            // Skip readings taken while stopping: once stop is requested the OpMode thread is
+            // interrupted and the Pinpoint's I2C read can come back as all zeros.
+            Pose current = follower.pose();
+            if (!isStopRequested() && isPlausiblePose(current, PoseStorage.lastPose)) {
+                PoseStorage.lastPose = current;
+            }
 
             telemetry.addData("x", follower.pose().x());
             telemetry.addData("y", follower.pose().y());
@@ -190,10 +195,11 @@ public class AutoPath extends LinearOpMode {
             telemetry.update();
         }
 
-        // Save final pose when Auto finishes or is stopped
-        if (follower != null) {
-            PoseStorage.lastPose = follower.pose();
-        }
+        // Don't save again here: the loop already stored the last good pose, and a read made
+        // after stop can be all zeros.
+
+        // Log what was handed to TeleOp (visible in logcat as "PoseStorage").
+        android.util.Log.i("PoseStorage", "Auto saved pose: " + PoseStorage.lastPose);
 
         if (visionPortal != null) {
             visionPortal.close();
@@ -286,6 +292,18 @@ public class AutoPath extends LinearOpMode {
                 visionPortal = null;
             }
         }
+    }
+
+    // Rejects bad odometry reads: NaN, an exact (0,0,0) (a zeroed I2C read; real readings are never
+    // exactly zero), or a jump of more than 12 inches since the last saved pose (impossible in one loop).
+    private boolean isPlausiblePose(Pose p, Pose previous) {
+        if (p == null || Double.isNaN(p.x()) || Double.isNaN(p.y()) || Double.isNaN(p.heading())) {
+            return false;
+        }
+        if (p.x() == 0 && p.y() == 0 && p.heading() == 0) {
+            return false;
+        }
+        return previous == null || Math.hypot(p.x() - previous.x(), p.y() - previous.y()) < 12.0;
     }
 
     private boolean seesAprilTag() {

@@ -167,7 +167,27 @@ public class Buzzy extends OpMode {
 
     @Override
     public void init_loop() {
+        // Diagnose the auto -> TeleOp pose hand-off:
+        //   "Stored pose" = what AutoPath saved.  "Pinpoint pose" = what the odometry is reporting.
+        // If they differ, re-send the pose until the Pinpoint accepts it.
+        follower.update();
+        Pose target = PoseStorage.lastPose != null ? PoseStorage.lastPose : defaultStartPose;
+        Pose current = follower.pose();
+        boolean matches = Math.hypot(current.x() - target.x(), current.y() - target.y()) < 1.0;
+        if (!matches) {
+            follower.setPose(target);
+            poseRewrites++;
+        }
+        telemetry.addData("Stored pose", PoseStorage.lastPose == null ? "null"
+                : String.format("x %.1f, y %.1f, h %.1f deg", PoseStorage.lastPose.x(),
+                        PoseStorage.lastPose.y(), Math.toDegrees(PoseStorage.lastPose.heading())));
+        telemetry.addData("Pinpoint pose", "x %.1f, y %.1f, h %.1f deg",
+                current.x(), current.y(), Math.toDegrees(current.heading()));
+        telemetry.addData("Pose matches", matches);
+        telemetry.addData("Pose rewrites", poseRewrites);
+        telemetry.addData("Pose source", usingStoredPose ? "From auto" : "DEFAULT (no auto pose)");
     }
+    private int poseRewrites = 0;
 
     @Override
     public void start() {
