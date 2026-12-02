@@ -57,8 +57,8 @@ public class Buzzy extends OpMode {
     // Used only when no pose was handed over from auto (e.g. after a power cycle / redeploy).
     private final Pose defaultStartPose = poseFactory.of(56, 8, 90);
     // Left bumper drives to whichever of these is closest.
-    private final Pose alignPoseA = poseFactory.of(34, 14, 240);
-    private final Pose alignPoseB = poseFactory.of(34, 128, 120);
+    private final Pose alignPoseA = poseFactory.of(58.5, 9, 270);
+    private final Pose alignPoseB = poseFactory.of(60, 132, 87);
     // Stick deflection that cancels an auto-align and gives control back to the driver
     public static final double STICK_CANCEL_THRESHOLD = 0.1;
 
@@ -75,14 +75,14 @@ public class Buzzy extends OpMode {
     // Velocity Conversion Formulas (for 28 ticks/rev motor):
     // Target Velocity (ticks/sec) = (RPM * TicksPerRev) / 60  ==>  RPM * (28 / 60) == RPM * 0.4667
     // RPM = (Target Velocity * 60) / TicksPerRev              ==>  Velocity * (60 / 28) == Velocity * 2.1429
-    public final int LAUNCHER_TARGET_VELOCITY = 1325; // 2678 RPM
+    public final int LAUNCHER_TARGET_VELOCITY =  1250; // 1325; //2678 RPM
     // Hysteresis band for "ready to launch":
     //  - becomes ready once velocity reaches LAUNCHER_MIN_VELOCITY
     //  - stays ready until velocity drops below LAUNCHER_DROPOUT_VELOCITY
     // The gap between them stops the transfer from chattering on/off when the
     // flywheel hovers near a single threshold.
-    public final int LAUNCHER_MIN_VELOCITY = 1305; // 2796 RPM
-    public final int LAUNCHER_DROPOUT_VELOCITY = 1290; // 2679 RPM
+    public final int LAUNCHER_MIN_VELOCITY = 1230;//1305; // 2796 RPM
+    public final int LAUNCHER_DROPOUT_VELOCITY = 1215; //1290; // 2679 RPM
     private boolean launcherReady = false;
 
     // How far the right trigger must be pulled to count as "shoot"
