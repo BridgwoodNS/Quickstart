@@ -66,7 +66,7 @@ public class AutoPathFlower extends LinearOpMode {
 
     private final Pose start = poseFactory.of(58.5, 9, 270);
     private final Pose point11StartDeployFlowerSpot = poseFactory.of(22.7279, 46.5, 180);
-    private final Pose point22HeadingIntoFlower = poseFactory.of(12.4139, 46.5, 180);
+    private final Pose point22HeadingIntoFlower = poseFactory.of(11, 46.5, 180);
     private final Pose point33BackingOutOfFlower = poseFactory.of(23.5, 46.5, 180);
     private final Pose checkForTagsStart = poseFactory.of(23.5, 46.5, 180);
     private final Pose checkForTags = poseFactory.of(60.0673, 13.3969, 270);
