@@ -18,6 +18,7 @@ import com.qualcomm.robotcore.hardware.DcMotorEx;
 import com.qualcomm.robotcore.hardware.DcMotorSimple;
 import com.qualcomm.robotcore.hardware.IMU;
 import com.qualcomm.robotcore.hardware.PIDFCoefficients;
+import com.qualcomm.robotcore.hardware.Servo;
 import com.qualcomm.robotcore.hardware.VoltageSensor;
 import com.qualcomm.robotcore.util.Range;
 
@@ -41,8 +42,11 @@ public class Buzzy extends OpMode {
     private CRServo leftIntakeServo = null;
     private CRServo rightIntakeServo = null;
     private CRServo windmillServo = null;
+    private Servo rightServoRamp = null;
+    private Servo leftServoRamp = null;
     private VoltageSensor batteryVoltageSensor = null;
     private boolean lastShootPressed = false;
+    private String rampState = "not moved yet";
 
     // IMU member variable for Field-Oriented Control
     private IMU imu = null;
@@ -75,21 +79,21 @@ public class Buzzy extends OpMode {
     // Velocity Conversion Formulas (for 28 ticks/rev motor):
     // Target Velocity (ticks/sec) = (RPM * TicksPerRev) / 60  ==>  RPM * (28 / 60) == RPM * 0.4667
     // RPM = (Target Velocity * 60) / TicksPerRev              ==>  Velocity * (60 / 28) == Velocity * 2.1429
-    public final int LAUNCHER_TARGET_VELOCITY =  1250; // 1325; //2678 RPM
+    public final int LAUNCHER_TARGET_VELOCITY =  1260; // 1325; //2678 RPM
     // Hysteresis band for "ready to launch":
     //  - becomes ready once velocity reaches LAUNCHER_MIN_VELOCITY
     //  - stays ready until velocity drops below LAUNCHER_DROPOUT_VELOCITY
     // The gap between them stops the transfer from chattering on/off when the
     // flywheel hovers near a single threshold.
-    public final int LAUNCHER_MIN_VELOCITY = 1230;//1305; // 2796 RPM
-    public final int LAUNCHER_DROPOUT_VELOCITY = 1215; //1290; // 2679 RPM
+    public final int LAUNCHER_MIN_VELOCITY = 1245;//1305; // 2796 RPM
+    public final int LAUNCHER_DROPOUT_VELOCITY = 1230; //1290; // 2679 RPM
     private boolean launcherReady = false;
 
     // How far the right trigger must be pulled to count as "shoot"
     // (0.0 = released, 1.0 = fully pulled)
     public static final double SHOOT_TRIGGER_THRESHOLD = 0.5;
     // Transfer motor power used to feed pieces into the launcher once it is at speed
-    public static final double TRANSFER_POWER = 1.0;
+    public static final double TRANSFER_POWER = .85;
 
     double leftFrontPower;
     double rightFrontPower;
@@ -144,6 +148,22 @@ public class Buzzy extends OpMode {
         rightIntakeServo.setPower(0);
 
         rightIntakeServo.setDirection(DcMotorSimple.Direction.REVERSE);
+
+        // Ramp servos are optional. They are not moved until X or Y is pressed.
+        // Left is mirrored on the robot, so it is reversed (same as AutoPathFlower).
+        try {
+            rightServoRamp = hardwareMap.get(Servo.class, "rightServoRamp");
+        } catch (Exception e) {
+            rightServoRamp = null;
+            telemetry.addData("Hardware Warning", "'rightServoRamp' missing from config");
+        }
+        try {
+            leftServoRamp = hardwareMap.get(Servo.class, "leftServoRamp");
+            leftServoRamp.setDirection(Servo.Direction.REVERSE);
+        } catch (Exception e) {
+            leftServoRamp = null;
+            telemetry.addData("Hardware Warning", "'leftServoRamp' missing from config");
+        }
 
         // Follower uses the same drive motors with the same directions (see pedro/Constants.java).
         follower = Constants.create(hardwareMap);
@@ -256,6 +276,13 @@ public class Buzzy extends OpMode {
             intakePower = 0.0;
         }
 
+        // X = deploy ramp (on the ground), Y = stow ramp (up)
+        if (gamepad1.x) {
+            setRampPosition(AutoPathFlower.RAMP_DEPLOYED_POSITION);
+        } else if (gamepad1.y) {
+            setRampPosition(AutoPathFlower.RAMP_STOWED_POSITION);
+        }
+
         // Right trigger = shoot. Runs the transfer motor once the launcher is at speed.
         launch();
 
@@ -271,6 +298,7 @@ public class Buzzy extends OpMode {
         telemetry.addData("Heading", "%.1f deg", Math.toDegrees(imu.getRobotYawPitchRollAngles().getYaw(AngleUnit.RADIANS)));
         telemetry.addData("Shoot trigger", "%.2f", gamepad1.right_trigger);
         telemetry.addData("Transfer", "%.2f", transferMotor.getPower());
+        telemetry.addData("Ramp", rampState);
         Pose pose = follower.pose();
         telemetry.addData("Field pose", "x %.1f, y %.1f, h %.1f deg",
                 pose.x(), pose.y(), Math.toDegrees(pose.heading()));
@@ -397,5 +425,12 @@ public class Buzzy extends OpMode {
         } else {
             transferMotor.setPower(0);
         }
+    }
+
+    /** Sends both ramp servos to the same position (left is reversed in init). */
+    private void setRampPosition(double position) {
+        if (rightServoRamp != null) rightServoRamp.setPosition(position);
+        if (leftServoRamp != null) leftServoRamp.setPosition(position);
+        rampState = position == AutoPathFlower.RAMP_DEPLOYED_POSITION ? "DEPLOYED" : "STOWED";
     }
 }

@@ -54,12 +54,20 @@ public class AutoPathFlower extends LinearOpMode {
     private VisionPortal visionPortal = null;
 
     // Launcher Constants
-    public static final int LAUNCHER_TARGET_VELOCITY = 1250; // 2678 RPM
+    public static final int LAUNCHER_TARGET_VELOCITY = 1260; // 2678 RPM
+    // Only feed a ball when the launcher is at speed (same values as the Chicken TeleOp).
+    // Feeding starts at LAUNCHER_MIN_VELOCITY and pauses if speed drops below
+    // LAUNCHER_DROPOUT_VELOCITY, so the flywheel recovers before the next ball.
+    public static final int LAUNCHER_MIN_VELOCITY = 1245;
+    public static final int LAUNCHER_DROPOUT_VELOCITY = 1230;
+    public static final double LAUNCHER_SPINUP_TIMEOUT_MS = 1500; // max wait for speed before feeding
+    public static final double SHOOT_FEED_MS = 2000;               // how long to feed balls per volley
+    private boolean feeding = false;
 
     // Ramp Extension Servo Positions (0.0-1.0 of servo range).
-    // goBILDA 300-degree servo: 0.0 = 0 degrees (stowed), 90/300 = 0.3 = 90 degrees (deployed).
-    public static final double RAMP_STOWED_POSITION = 0.0;
-    public static final double RAMP_DEPLOYED_POSITION = 0.3;
+    // Measured on the robot with Ramp_Servo_Test: 0.1 = stowed (up), 0.8 = deployed (on the ground).
+    public static final double RAMP_STOWED_POSITION = 0.1;
+    public static final double RAMP_DEPLOYED_POSITION = 0.8;
 
     // Pedro Pathing Pose Definitions
     private final PoseFactory poseFactory = PoseFactory.degrees();
@@ -93,22 +101,16 @@ public class AutoPathFlower extends LinearOpMode {
         Command shootIfTagSeen = conditional(
                 this::seesAprilTag,
                 sequential(
-                        instant(() -> {
-                            startLauncher();
-                            startTransfer();
-                        }),
-                        waitMs(2000),
-                        instant(this::stopFullShooting)
+                        instant(this::startLauncher),
+                        shootVolley()
                 ),
                 instant(() -> {}) // No-op if no AprilTags seen
         );
 
         return sequential(
-                // 0. Shoot preload: ramp up the launcher for 1.5 sec, then run transfer to shoot
+                // 0. Shoot preload: spin up the launcher, then feed only while it is at speed
                 instant(this::startLauncher),
-                waitMs(1500),
-                instant(this::startTransfer),
-                waitMs(2000),
+                shootVolley(),
                 instant(this::stopFullShooting),
 
                 // 1. Drive to the first flower with the intake running
@@ -120,10 +122,12 @@ public class AutoPathFlower extends LinearOpMode {
 
                 // 2. Deploy ramp, drive into the flower, pause to collect, back out, then stow ramp
                 instant(this::deployRamp),
+                waitMs(500), // let the ramp finish deploying
                 follow(follower, path22HeadingIntoFlower()),
                 waitMs(1000),
                 follow(follower, path33BackingOutOfFlower()),
                 instant(this::stowRamp),
+                waitMs(300), // let the ramp finish stowing
 
                 // 3. Stop intake, spin up launcher, and drive to check for tags
                 instant(this::stopIntake),
@@ -133,22 +137,22 @@ public class AutoPathFlower extends LinearOpMode {
                 // Wait 1 second at the end of checkForTags pose
                 waitMs(1000),
 
-                // If Limelight/AprilTag sees tags, run launcher & transfer for 2 sec
+                // If Limelight/AprilTag sees tags, shoot a volley (feeds only while at speed)
                 shootIfTagSeen,
-                instant(this::stopFullShooting),
+                instant(this::stopTransfer), // keep the launcher spinning for the far shot
 
                 // 4. Drive to the far shot, spinning up the launcher on the way, then shoot
                 parallel(
                         instant(this::startLauncher),
                         follow(follower, path54FlowerGoToFarShot())
                 ),
-                instant(this::startTransfer),
-                waitMs(2000),
+                shootVolley(),
                 instant(this::stopFullShooting),
 
                 // 5. Line up on the 2nd flower and drive into it with intake running
                 follow(follower, path65LineUp2ndFlower()),
                 instant(this::deployRamp),
+                waitMs(500), // let the ramp finish deploying
                 instant(this::startIntake),
                 follow(follower, path76IntoFlower()),
                 waitMs(1000),
@@ -160,8 +164,8 @@ public class AutoPathFlower extends LinearOpMode {
                         follow(follower, path87BackUpAndBackToFarShot())
                 ),
                 instant(this::stowRamp),
-                instant(this::startTransfer),
-                waitMs(2000),
+                waitMs(300), // let the ramp finish stowing
+                shootVolley(),
                 instant(this::stopFullShooting),
 
                 // 7. Park
@@ -214,6 +218,10 @@ public class AutoPathFlower extends LinearOpMode {
             telemetry.addData("y", follower.pose().y());
             telemetry.addData("heading", follower.pose().heading());
             telemetry.addData("AprilTags Seen", seesAprilTag());
+            if (launcher != null) {
+                telemetry.addData("Launcher velocity", "%.0f (target %d)", launcher.getVelocity(), LAUNCHER_TARGET_VELOCITY);
+                telemetry.addData("Feeding", feeding);
+            }
 
             if (follower.currentPath() != null) {
                 telemetry.addData("Current path distance remaining", follower.distanceToEndpoint());
@@ -293,7 +301,7 @@ public class AutoPathFlower extends LinearOpMode {
             windmillServo = null;
         }
 
-        // Ramp extension servos: start stowed (0 degrees).
+        // Ramp extension servos: start stowed.
         // The left servo is mirrored on the robot, so it is reversed so both use the same positions.
         try {
             rightServoRamp = hardwareMap.get(Servo.class, "rightServoRamp");
@@ -403,12 +411,42 @@ public class AutoPathFlower extends LinearOpMode {
 
     private void startTransfer() {
         if (windmillServo != null) windmillServo.setPower(1.0);
-        if (transferMotor != null) transferMotor.setPower(1.0);
+        if (transferMotor != null) transferMotor.setPower(.85);
     }
 
     private void stopTransfer() {
         if (windmillServo != null) windmillServo.setPower(0);
         if (transferMotor != null) transferMotor.setPower(0);
+    }
+
+    private boolean launcherAtSpeed() {
+        return launcher != null && launcher.getVelocity() >= LAUNCHER_MIN_VELOCITY;
+    }
+
+    // Called every loop while shooting: runs the transfer only while the launcher is at speed.
+    private void feedWhenAtSpeed() {
+        if (launcher == null) return;
+        double velocity = launcher.getVelocity();
+        if (!feeding && velocity >= LAUNCHER_MIN_VELOCITY) {
+            feeding = true;
+        } else if (feeding && velocity < LAUNCHER_DROPOUT_VELOCITY) {
+            feeding = false;
+        }
+        if (feeding) startTransfer(); else stopTransfer();
+    }
+
+    /**
+     * Waits (up to LAUNCHER_SPINUP_TIMEOUT_MS) for the launcher to reach speed, then feeds for
+     * SHOOT_FEED_MS, pausing the transfer whenever the flywheel slows down after a shot.
+     * The launcher must already be started. Leaves the launcher running; stops the transfer.
+     */
+    private Command shootVolley() {
+        return sequential(
+                race(waitMs(LAUNCHER_SPINUP_TIMEOUT_MS), waitUntil(this::launcherAtSpeed)),
+                instant(() -> feeding = false),
+                race(waitMs(SHOOT_FEED_MS), infinite(this::feedWhenAtSpeed)),
+                instant(this::stopTransfer)
+        );
     }
 
     private void stopFullShooting() {

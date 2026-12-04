@@ -51,7 +51,7 @@ public class AutoPath extends LinearOpMode {
     private VisionPortal visionPortal = null;
 
     // Launcher Constants
-    public static final int LAUNCHER_TARGET_VELOCITY = 1250; // 2678 RPM
+    public static final int LAUNCHER_TARGET_VELOCITY = 1260; // 2678 RPM
 
     // Pedro Pathing Pose Definitions
     private final PoseFactory poseFactory = PoseFactory.degrees();
