@@ -15,6 +15,7 @@ import com.pedropathing.ivy.Scheduler;
 import com.pedropathing.math.Pose;
 import com.pedropathing.paths.Path;
 import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
+import com.qualcomm.robotcore.eventloop.opmode.Disabled;
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 import com.qualcomm.robotcore.hardware.CRServo;
 import com.qualcomm.robotcore.hardware.DcMotor;
@@ -61,7 +62,7 @@ public class ExpTwoFlowerStartTitleTwo extends LinearOpMode {
     public static final int LAUNCHER_MIN_VELOCITY = 1185;
     public static final int LAUNCHER_DROPOUT_VELOCITY = 1180;
     public static final double LAUNCHER_SPINUP_TIMEOUT_MS = 1500; // max wait for speed before feeding
-    public static final double SHOOT_FEED_MS = 3500;               // how long to feed balls per volley
+    public static final double SHOOT_FEED_MS = 3250;               // how long to feed balls per volley
     private boolean feeding = false;
 
     // Ramp Extension Servo Positions (0.0-1.0 of servo range).
@@ -72,7 +73,7 @@ public class ExpTwoFlowerStartTitleTwo extends LinearOpMode {
     // Spin-up wait used before the first (preload) shot.
     public static final double FIRST_SHOT_SPINUP_TIMEOUT_MS = 2000;
     // How long to look for an AprilTag after BackupFlower_CheckTags.
-    public static final double TAG_SEARCH_MS = 1200;
+    public static final double TAG_SEARCH_MS = 1000;
     // Set true if we shot at the CheckTags spot, so we skip the shot after CheckTags_FarShot.
     private boolean shotAtCheckTags = false;
 

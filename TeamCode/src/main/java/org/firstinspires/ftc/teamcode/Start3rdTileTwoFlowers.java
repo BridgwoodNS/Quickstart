@@ -67,7 +67,7 @@ public class Start3rdTileTwoFlowers extends LinearOpMode {
     // Ramp Extension Servo Positions (0.0-1.0 of servo range).
     // Measured on the robot with Ramp_Servo_Test: 0.1 = stowed (up), 0.8 = deployed (on the ground).
     public static final double RAMP_STOWED_POSITION = 0.1;
-    public static final double RAMP_DEPLOYED_POSITION = 0.6;
+    public static final double RAMP_DEPLOYED_POSITION = 0.55;
 
     // Spin-up wait used before the first (preload) shot.
     public static final double FIRST_SHOT_SPINUP_TIMEOUT_MS = 2000;

@@ -54,29 +54,29 @@ public class Start2ndTitleTwoFlowers extends LinearOpMode {
     private VisionPortal visionPortal = null;
 
     // Launcher Constants
-    public static final int LAUNCHER_TARGET_VELOCITY = 1200; // 2678 RPM
+    public static final int LAUNCHER_TARGET_VELOCITY = 1195; // 2678 RPM
     // Only feed a ball when the launcher is at speed (same values as the Chicken TeleOp).
     // Feeding starts at LAUNCHER_MIN_VELOCITY and pauses if speed drops below
     // LAUNCHER_DROPOUT_VELOCITY, so the flywheel recovers before the next ball.
     public static final int LAUNCHER_MIN_VELOCITY = 1185;
     public static final int LAUNCHER_DROPOUT_VELOCITY = 1180;
     public static final double LAUNCHER_SPINUP_TIMEOUT_MS = 1500; // max wait for speed before feeding
-    public static final double SHOOT_FEED_MS = 3000;               // how long to feed balls per volley
+    public static final double SHOOT_FEED_MS = 2750;               // how long to feed balls per volley
     private boolean feeding = false;
 
     // Ramp Extension Servo Positions (0.0-1.0 of servo range).
     // Measured on the robot with Ramp_Servo_Test: 0.1 = stowed (up), 0.8 = deployed (on the ground).
     public static final double RAMP_STOWED_POSITION = 0.1;
-    public static final double RAMP_DEPLOYED_POSITION = 0.6;
+    public static final double RAMP_DEPLOYED_POSITION = 0.55;
 
     // Spin-up wait used before the first (preload) shot.
     public static final double FIRST_SHOT_SPINUP_TIMEOUT_MS = 2000;
     // How long to look for an AprilTag at the original shot spot.
-    public static final double TAG_SEARCH_MS = 1200;
+    public static final double TAG_SEARCH_MS = 1000;
     // Wait after deploying or stowing the ramp.
-    public static final double RAMP_SETTLE_MS = 750;
+    public static final double RAMP_SETTLE_MS = 500;
     // How long to sit in a flower with the intake running.
-    public static final double FLOWER_INTAKE_MS = 3000;
+    public static final double FLOWER_INTAKE_MS = 2600;
     // Max time for the drive into a flower. If the robot gets stuck, the path is stopped
     // and the auto carries on (intake wait, back out, etc.).
     public static final double FLOWER_DRIVE_TIMEOUT_MS = 2000;
